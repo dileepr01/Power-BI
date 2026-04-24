@@ -3,20 +3,23 @@
 -- Power BI On-Premise Gateway — Slow Query & Latency Analysis
 -- Stream: powerbi  |  OpenObserve SQL
 -- ============================================================
--- duration_ms      = total end-to-end query time in milliseconds
--- spooler_duration_ms = time spent waiting in gateway queue
+-- SOURCE PATH FIELD: "source" = full log file path from Fluent Bit.
+-- Performance / duration data lives in GatewayEngine.log.
+-- All queries below default-filter to the Engine source path.
+--
+-- duration_ms      = total end-to-end query time
+-- spooler_duration_ms = time waiting in gateway queue
 -- mashup_duration_ms  = time in Power Query / M engine
 -- backend time    = duration_ms - spooler_duration_ms - mashup_duration_ms
 -- ============================================================
 
 
 -- ------------------------------------------------------------
--- Q1: Queries exceeding 60 seconds in last 24 hours
---     The Power BI cloud timeout is 10 min (600,000 ms).
---     Queries over 60s are candidates for optimisation.
+-- Q1: Queries exceeding 60 seconds — GatewayEngine source only
 -- ------------------------------------------------------------
 SELECT
     _timestamp,
+    source,
     gateway_id,
     datasource_name,
     datasource_type,
@@ -30,18 +33,19 @@ SELECT
     activity_id
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND duration_ms > 60000
 ORDER BY duration_ms DESC
 LIMIT 100;
 
 
 -- ------------------------------------------------------------
--- Q2: P50 / P95 / P99 query latency by data source (last 24h)
---     Identify which data sources have the worst tail latency.
+-- Q2: P50 / P95 / P99 latency by data source and source path
 -- ------------------------------------------------------------
 SELECT
     datasource_name,
     datasource_type,
+    source,
     COUNT(*) AS query_count,
     ROUND(AVG(duration_ms)) AS avg_ms,
     ROUND(APPROX_PERCENTILE(duration_ms, 0.50)) AS p50_ms,
@@ -50,37 +54,39 @@ SELECT
     MAX(duration_ms) AS max_ms
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND duration_ms IS NOT NULL
   AND status = 'Success'
-GROUP BY datasource_name, datasource_type
+GROUP BY datasource_name, datasource_type, source
 ORDER BY p95_ms DESC
 LIMIT 20;
 
 
 -- ------------------------------------------------------------
--- Q3: Average query duration trend (hourly, last 48h)
---     Spot degradation patterns over time.
+-- Q3: Average query duration trend (hourly, last 48h) by source
 -- ------------------------------------------------------------
 SELECT
     date_trunc('hour', _timestamp) AS hour_bucket,
+    source,
     COUNT(*) AS query_count,
     ROUND(AVG(duration_ms)) AS avg_duration_ms,
     ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS p95_ms,
     MAX(duration_ms) AS max_duration_ms
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '48 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND duration_ms IS NOT NULL
-GROUP BY hour_bucket
+GROUP BY hour_bucket, source
 ORDER BY hour_bucket ASC;
 
 
 -- ------------------------------------------------------------
--- Q4: Top 10 slowest datasets (avg duration, last 24h)
---     Pinpoints datasets that consistently run slow.
+-- Q4: Top 10 slowest datasets — GatewayEngine source (last 24h)
 -- ------------------------------------------------------------
 SELECT
     dataset_id,
     datasource_name,
+    source,
     COUNT(*) AS refresh_count,
     ROUND(AVG(duration_ms)) AS avg_duration_ms,
     ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS p95_ms,
@@ -88,21 +94,20 @@ SELECT
     SUM(CASE WHEN status = 'Failure' THEN 1 ELSE 0 END) AS failure_count
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND duration_ms IS NOT NULL
-GROUP BY dataset_id, datasource_name
+GROUP BY dataset_id, datasource_name, source
 ORDER BY avg_duration_ms DESC
 LIMIT 10;
 
 
 -- ------------------------------------------------------------
 -- Q5: Where is the time going? (spooler vs mashup vs backend)
---     Decompose latency to pinpoint the bottleneck:
---       - spooler high  → gateway queue/overload
---       - mashup high   → Power Query doing heavy lifting
---       - backend high  → slow data source
+--     Grouped by source path to confirm all rows are Engine logs.
 -- ------------------------------------------------------------
 SELECT
     datasource_name,
+    source,
     COUNT(*) AS queries,
     ROUND(AVG(spooler_duration_ms)) AS avg_queue_wait_ms,
     ROUND(AVG(mashup_duration_ms)) AS avg_mashup_ms,
@@ -110,17 +115,19 @@ SELECT
     ROUND(AVG(duration_ms)) AS avg_total_ms
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND duration_ms IS NOT NULL
-GROUP BY datasource_name
+GROUP BY datasource_name, source
 ORDER BY avg_total_ms DESC
 LIMIT 15;
 
 
 -- ------------------------------------------------------------
--- Q6: Queries that timed out (hit the 10-minute Power BI limit)
+-- Q6: Queries that timed out — GatewayEngine source
 -- ------------------------------------------------------------
 SELECT
     _timestamp,
+    source,
     gateway_id,
     datasource_name,
     dataset_id,
@@ -131,6 +138,7 @@ SELECT
     activity_id
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND (
       duration_ms >= 600000
       OR message ILIKE '%QueryTimeoutExpired%'
@@ -143,29 +151,30 @@ LIMIT 50;
 
 -- ------------------------------------------------------------
 -- Q7: Slow query trend by data source (15-min buckets)
---     Use as a heatmap or multi-line time-series chart.
 -- ------------------------------------------------------------
 SELECT
     date_trunc('minute', _timestamp) -
         INTERVAL '1 minute' * (EXTRACT(MINUTE FROM _timestamp)::int % 15) AS time_bucket,
     datasource_name,
+    source,
     COUNT(CASE WHEN duration_ms > 30000 THEN 1 END) AS slow_queries_30s,
     COUNT(CASE WHEN duration_ms > 60000 THEN 1 END) AS slow_queries_60s,
     COUNT(CASE WHEN duration_ms > 300000 THEN 1 END) AS slow_queries_5min,
     COUNT(*) AS total_queries
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND duration_ms IS NOT NULL
-GROUP BY time_bucket, datasource_name
+GROUP BY time_bucket, datasource_name, source
 ORDER BY time_bucket ASC;
 
 
 -- ------------------------------------------------------------
--- Q8: Slowest individual queries this week (top 20)
---     Used for query-level optimisation targeting.
+-- Q8: Slowest individual queries this week — GatewayEngine
 -- ------------------------------------------------------------
 SELECT
     _timestamp,
+    source,
     gateway_id,
     datasource_name,
     datasource_type,
@@ -179,6 +188,7 @@ SELECT
     activity_id
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '7 days'
+  AND source ILIKE '%GatewayEngine%'
   AND duration_ms IS NOT NULL
 ORDER BY duration_ms DESC
 LIMIT 20;
@@ -186,10 +196,10 @@ LIMIT 20;
 
 -- ------------------------------------------------------------
 -- Q9: Slow query rate by hour (% queries > 30s)
---     Tracks the proportion of "problematic" queries over time.
 -- ------------------------------------------------------------
 SELECT
     date_trunc('hour', _timestamp) AS hour_bucket,
+    source,
     COUNT(*) AS total_queries,
     COUNT(CASE WHEN duration_ms > 30000 THEN 1 END) AS slow_queries,
     ROUND(
@@ -198,6 +208,7 @@ SELECT
     ) AS slow_pct
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '48 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND duration_ms IS NOT NULL
-GROUP BY hour_bucket
+GROUP BY hour_bucket, source
 ORDER BY hour_bucket ASC;

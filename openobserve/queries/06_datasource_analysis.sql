@@ -3,15 +3,19 @@
 -- Power BI On-Premise Gateway — Per-Data-Source Deep Dive
 -- Stream: powerbi  |  OpenObserve SQL
 -- ============================================================
+-- SOURCE PATH FIELD: "source" = log file path from Fluent Bit.
+-- Data source query events are in GatewayEngine.log.
+-- All queries filter to Engine source unless noted otherwise.
+-- ============================================================
 
 
 -- ------------------------------------------------------------
--- Q1: Full data source health matrix (last 24h)
---     One row per data source with all key metrics.
+-- Q1: Full data source health matrix — GatewayEngine (last 24h)
 -- ------------------------------------------------------------
 SELECT
     datasource_name,
     datasource_type,
+    source,
     COUNT(*)                                                                        AS total_queries,
     COUNT(CASE WHEN status = 'Success' THEN 1 END)                                  AS success_count,
     COUNT(CASE WHEN status = 'Failure' THEN 1 END)                                  AS failure_count,
@@ -23,21 +27,23 @@ SELECT
     MAX(_timestamp)                                                                 AS last_activity
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
-GROUP BY datasource_name, datasource_type
+  AND source ILIKE '%GatewayEngine%'
+GROUP BY datasource_name, datasource_type, source
 ORDER BY failure_count DESC, total_queries DESC;
 
 
 -- ------------------------------------------------------------
--- Q2: Connection failures per data source (last 24h)
---     TCP / host-unreachable class of errors.
+-- Q2: Connection failures per data source — GatewayEngine
 -- ------------------------------------------------------------
 SELECT
     datasource_name,
     datasource_type,
+    source,
     COUNT(*) AS connection_failures,
     MAX(_timestamp) AS latest_failure
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND (
       message ILIKE '%connection%'
       OR message ILIKE '%unable to connect%'
@@ -47,16 +53,17 @@ WHERE _timestamp >= now() - interval '24 hours'
       OR error_code = 'ConnectionFailure'
       OR error_code = 'DM_GWPipeline_Gateway_DataSourceError'
   )
-GROUP BY datasource_name, datasource_type
+GROUP BY datasource_name, datasource_type, source
 ORDER BY connection_failures DESC
 LIMIT 20;
 
 
 -- ------------------------------------------------------------
--- Q3: Data source error breakdown (error type × source)
+-- Q3: Error breakdown (error type × source × data source)
 -- ------------------------------------------------------------
 SELECT
     datasource_name,
+    source,
     error_code,
     COUNT(*) AS error_count,
     MIN(_timestamp) AS first_seen,
@@ -65,7 +72,7 @@ FROM "powerbi"
 WHERE _timestamp >= now() - interval '7 days'
   AND (level = 'ERROR' OR level = 'CRITICAL')
   AND error_code IS NOT NULL
-GROUP BY datasource_name, error_code
+GROUP BY datasource_name, source, error_code
 ORDER BY error_count DESC
 LIMIT 30;
 
@@ -76,28 +83,31 @@ LIMIT 30;
 -- ------------------------------------------------------------
 SELECT
     date_trunc('hour', _timestamp) AS hour_bucket,
+    source,
     COUNT(*) AS queries,
     ROUND(AVG(duration_ms)) AS avg_ms,
     ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS p95_ms,
     COUNT(CASE WHEN status = 'Failure' THEN 1 END) AS failures
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '48 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND datasource_name = 'Corp-SQL-Prod'
-GROUP BY hour_bucket
+GROUP BY hour_bucket, source
 ORDER BY hour_bucket ASC;
 
 
 -- ------------------------------------------------------------
--- Q5: Mashup / Power Query errors per data source
---     OLE DB / ODBC driver issues, M expression errors.
+-- Q5: Mashup / Power Query errors per data source and source
 -- ------------------------------------------------------------
 SELECT
     datasource_name,
     datasource_type,
+    source,
     COUNT(*) AS mashup_errors,
     MAX(_timestamp) AS latest
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND (
       message ILIKE '%MashupException%'
       OR message ILIKE '%Expression.Error%'
@@ -106,7 +116,7 @@ WHERE _timestamp >= now() - interval '24 hours'
       OR message ILIKE '%ODBC%'
       OR message ILIKE '%OleDb%'
   )
-GROUP BY datasource_name, datasource_type
+GROUP BY datasource_name, datasource_type, source
 ORDER BY mashup_errors DESC
 LIMIT 20;
 
@@ -114,17 +124,18 @@ LIMIT 20;
 -- ------------------------------------------------------------
 -- Q6: Data sources with NO activity in last 24h
 --     May indicate a data source that went offline silently.
---     Compares sources seen in last 7 days vs last 24h.
 -- ------------------------------------------------------------
 WITH active_7d AS (
     SELECT DISTINCT datasource_name
     FROM "powerbi"
     WHERE _timestamp >= now() - interval '7 days'
+      AND source ILIKE '%GatewayEngine%'
 ),
 active_24h AS (
     SELECT DISTINCT datasource_name
     FROM "powerbi"
     WHERE _timestamp >= now() - interval '24 hours'
+      AND source ILIKE '%GatewayEngine%'
 )
 SELECT a7.datasource_name AS inactive_source
 FROM active_7d a7
@@ -134,17 +145,18 @@ ORDER BY a7.datasource_name;
 
 
 -- ------------------------------------------------------------
--- Q7: Users per data source and their query counts (24h)
---     Useful for access auditing and quota planning.
+-- Q7: Users per data source with source path (24h)
 -- ------------------------------------------------------------
 SELECT
     datasource_name,
     user_name,
+    source,
     COUNT(*) AS query_count,
     COUNT(CASE WHEN status = 'Failure' THEN 1 END) AS failures,
     ROUND(AVG(duration_ms)) AS avg_duration_ms
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND user_name IS NOT NULL
-GROUP BY datasource_name, user_name
+GROUP BY datasource_name, user_name, source
 ORDER BY datasource_name, query_count DESC;

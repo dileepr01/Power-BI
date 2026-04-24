@@ -3,13 +3,18 @@
 -- Power BI On-Premise Gateway — Auth & Kerberos/SSO Analysis
 -- Stream: powerbi  |  OpenObserve SQL
 -- ============================================================
+-- SOURCE PATH FIELD: "source" = log file path from Fluent Bit.
+-- Auth/credential errors appear primarily in GatewayEngine.log.
+-- Kerberos/delegation errors may also appear in GatewayManager.log.
+-- ============================================================
 
 
 -- ------------------------------------------------------------
--- Q1: All authentication errors in last 24 hours
+-- Q1: All authentication errors — with source path (last 24h)
 -- ------------------------------------------------------------
 SELECT
     _timestamp,
+    source,
     gateway_id,
     datasource_name,
     datasource_type,
@@ -41,12 +46,12 @@ LIMIT 100;
 
 
 -- ------------------------------------------------------------
--- Q2: Auth errors grouped by data source (last 7 days)
---     Which data source has most credential failures?
+-- Q2: Auth errors grouped by data source and source path (7 days)
 -- ------------------------------------------------------------
 SELECT
     datasource_name,
     datasource_type,
+    source,
     error_code,
     COUNT(*) AS auth_error_count,
     COUNT(DISTINCT user_name) AS affected_users,
@@ -61,17 +66,18 @@ WHERE _timestamp >= now() - interval '7 days'
       OR error_code ILIKE '%Unauthorized%'
       OR error_code ILIKE '%Credential%'
   )
-GROUP BY datasource_name, datasource_type, error_code
+GROUP BY datasource_name, datasource_type, source, error_code
 ORDER BY auth_error_count DESC
 LIMIT 20;
 
 
 -- ------------------------------------------------------------
--- Q3: Kerberos / SSO / delegation failures
---     Essential for Windows-authenticated data sources.
+-- Q3: Kerberos / SSO / delegation failures — all source paths
+--     These can appear in Engine AND Manager logs.
 -- ------------------------------------------------------------
 SELECT
     _timestamp,
+    source,
     gateway_id,
     datasource_name,
     datasource_type,
@@ -93,16 +99,16 @@ WHERE _timestamp >= now() - interval '24 hours'
       OR message ILIKE '%constrained delegation%'
       OR message ILIKE '%impersonat%'
   )
-ORDER BY _timestamp DESC
+ORDER BY source, _timestamp DESC
 LIMIT 100;
 
 
 -- ------------------------------------------------------------
 -- Q4: OAuth / cloud credential token failures
---     For data sources using OAuth2 (SharePoint, Dynamics, etc.)
 -- ------------------------------------------------------------
 SELECT
     _timestamp,
+    source,
     gateway_id,
     datasource_name,
     datasource_type,
@@ -124,11 +130,11 @@ LIMIT 50;
 
 
 -- ------------------------------------------------------------
--- Q5: Auth failures per user (last 7 days)
---     Identify users consistently hitting auth errors.
+-- Q5: Auth failures per user — grouped by source path (7 days)
 -- ------------------------------------------------------------
 SELECT
     user_name,
+    source,
     COUNT(*) AS auth_failures,
     COUNT(DISTINCT datasource_name) AS affected_sources,
     MIN(_timestamp) AS first_seen,
@@ -142,17 +148,19 @@ WHERE _timestamp >= now() - interval '7 days'
       OR error_code ILIKE '%Unauthorized%'
   )
   AND user_name IS NOT NULL
-GROUP BY user_name
+GROUP BY user_name, source
 ORDER BY auth_failures DESC
 LIMIT 20;
 
 
 -- ------------------------------------------------------------
--- Q6: Auth error hourly trend (last 48h)
---     Sudden spike = credential rotation or AD issue.
+-- Q6: Auth error hourly trend by source path (last 48h)
+--     Sudden spike in Engine = credential rotation.
+--     Spike in Manager = cloud ↔ gateway auth issue.
 -- ------------------------------------------------------------
 SELECT
     date_trunc('hour', _timestamp) AS hour_bucket,
+    source,
     COUNT(*) AS auth_errors
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '48 hours'
@@ -162,16 +170,16 @@ WHERE _timestamp >= now() - interval '48 hours'
       OR message ILIKE '%login failed%'
       OR error_code ILIKE '%Unauthorized%'
   )
-GROUP BY hour_bucket
-ORDER BY hour_bucket ASC;
+GROUP BY hour_bucket, source
+ORDER BY hour_bucket ASC, source;
 
 
 -- ------------------------------------------------------------
--- Q7: Missing credentials (no credential configured at all)
---     These will always fail until credentials are set up.
+-- Q7: Missing credentials — GatewayEngine source
 -- ------------------------------------------------------------
 SELECT
     _timestamp,
+    source,
     gateway_id,
     datasource_name,
     datasource_type,
@@ -180,6 +188,7 @@ SELECT
     message
 FROM "powerbi"
 WHERE _timestamp >= now() - interval '24 hours'
+  AND source ILIKE '%GatewayEngine%'
   AND (
       error_code = 'DMTS_DatasourceHasNoCredentialError'
       OR message ILIKE '%no credential%'

@@ -1,7 +1,11 @@
 # Power BI On-Premise Data Gateway — Troubleshooting Guide
 
 > Logs are ingested into **OpenObserve** as the stream `powerbi`.  
-> All queries below target that stream. Adjust field names to match your log parser output.
+> All queries target that stream. Adjust field names to match your log parser output.
+>
+> **Source path field:** All queries use the `source` field (the log file path added by Fluent Bit tail input).  
+> Typical values: `...GatewayEngine.log`, `...GatewayManager.log`, `...GatewayTelemetry.log`.  
+> Adjust to `log.file.path`, `filename`, or `_source_path` if your parser uses a different name.
 
 ---
 
@@ -28,6 +32,7 @@
 | Field | Description | Example Value |
 |---|---|---|
 | `_timestamp` | Event timestamp (UTC) | `2025-04-24T10:32:11Z` |
+| `source` | **Log file path** (Fluent Bit tail field) | `..\GatewayEngine.log` |
 | `level` | Log severity | `ERROR`, `WARN`, `INFO`, `DEBUG` |
 | `message` | Raw log message | `Query execution failed...` |
 | `activity_id` | Correlation ID for end-to-end trace | `a1b2c3d4-...` |
@@ -217,14 +222,17 @@ User reports: "Gateway failing / slow"
 
 All queries are in `openobserve/queries/`. Run them in the OpenObserve SQL query editor targeting stream `powerbi`.
 
-| File | Purpose |
-|---|---|
-| `01_error_analysis.sql` | Error volume, top errors, error trend |
-| `02_performance_analysis.sql` | Slow queries, P95/P99 latency, top slow datasets |
-| `03_spooler_queue.sql` | Queue wait time, spooler delays |
-| `04_authentication.sql` | Auth failures, Kerberos errors |
-| `05_gateway_health.sql` | Concurrency, throughput, success rate |
-| `06_datasource_analysis.sql` | Per-data-source failure and latency breakdown |
+All queries include the `source` field to distinguish events by gateway log file (GatewayEngine, GatewayManager, GatewayTelemetry).
+
+| File | Source Path Filter | Purpose |
+|---|---|---|
+| `01_error_analysis.sql` | All sources + Engine-targeted | Error volume, top errors, error trend by source |
+| `02_performance_analysis.sql` | GatewayEngine only | Slow queries, P95/P99 latency, top slow datasets |
+| `03_spooler_queue.sql` | GatewayEngine only | Queue wait time, spooler delays |
+| `04_authentication.sql` | All sources (auth spans both) | Auth failures, Kerberos errors |
+| `05_gateway_health.sql` | Per-source split | Concurrency, throughput, success rate per component |
+| `06_datasource_analysis.sql` | GatewayEngine only | Per-data-source failure and latency breakdown |
+| `07_query_lifecycle.sql` | GatewayEngine only | QueryReceived → QueryStarted → Executing → Streaming → Completed |
 
 ---
 

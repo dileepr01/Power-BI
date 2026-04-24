@@ -1,44 +1,42 @@
 {
   "version": 3,
   "title": "Power BI Gateway — Troubleshooting",
-  "description": "End-to-end observability for the Power BI on-premise data gateway. Stream: powerbi",
+  "description": "End-to-end observability for the Power BI on-premise data gateway. Stream: powerbi. Source path field: source (Fluent Bit log.file.path).",
   "role": "",
   "tabs": [
     {
+      "name": "Health Overview",
       "panels": [
         {
-          "id": "panel-gateway-summary",
+          "id": "panel-success-rate",
           "type": "metric",
           "title": "Success Rate (Last 1h)",
-          "description": "Overall gateway query success rate",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT ROUND(100.0 * COUNT(CASE WHEN status = 'Success' THEN 1 END) / NULLIF(COUNT(*), 0), 1) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour'",
+              "query": "SELECT ROUND(100.0 * COUNT(CASE WHEN status = 'Success' THEN 1 END) / NULLIF(COUNT(*), 0), 1) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND source ILIKE '%GatewayEngine%'",
               "customQuery": true
             }
           ],
-          "layout": { "x": 0, "y": 0, "w": 4, "h": 3 }
+          "layout": { "x": 0, "y": 0, "w": 3, "h": 3 }
         },
         {
           "id": "panel-total-queries",
           "type": "metric",
           "title": "Total Queries (Last 1h)",
-          "description": "Total queries processed by the gateway in the last hour",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT COUNT(*) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour'",
+              "query": "SELECT COUNT(*) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND source ILIKE '%GatewayEngine%'",
               "customQuery": true
             }
           ],
-          "layout": { "x": 4, "y": 0, "w": 4, "h": 3 }
+          "layout": { "x": 3, "y": 0, "w": 3, "h": 3 }
         },
         {
           "id": "panel-error-count",
           "type": "metric",
-          "title": "Errors (Last 1h)",
-          "description": "Total ERROR + CRITICAL events in the last hour",
+          "title": "Errors (Last 1h — All Sources)",
           "queryType": "sql",
           "queries": [
             {
@@ -46,220 +44,325 @@
               "customQuery": true
             }
           ],
-          "layout": { "x": 8, "y": 0, "w": 4, "h": 3 }
+          "layout": { "x": 6, "y": 0, "w": 3, "h": 3 }
         },
         {
           "id": "panel-p95-latency",
           "type": "metric",
-          "title": "P95 Latency ms (Last 1h)",
-          "description": "95th percentile query duration in milliseconds",
+          "title": "P95 Latency ms (GatewayEngine, 1h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND duration_ms IS NOT NULL AND status = 'Success'",
+              "query": "SELECT ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND source ILIKE '%GatewayEngine%' AND duration_ms IS NOT NULL AND status = 'Success'",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 9, "y": 0, "w": 3, "h": 3 }
+        },
+        {
+          "id": "panel-peak-concurrency",
+          "type": "metric",
+          "title": "Peak Concurrent Queries (1h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT MAX(concurrent_queries) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND source ILIKE '%GatewayEngine%' AND concurrent_queries IS NOT NULL",
               "customQuery": true
             }
           ],
           "layout": { "x": 0, "y": 3, "w": 4, "h": 3 }
         },
         {
-          "id": "panel-peak-concurrency",
+          "id": "panel-avg-queue-wait",
           "type": "metric",
-          "title": "Peak Concurrent Queries (1h)",
-          "description": "Maximum concurrent queries on the gateway",
+          "title": "Avg Queue Wait ms (GatewayEngine, 1h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT MAX(concurrent_queries) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND concurrent_queries IS NOT NULL",
+              "query": "SELECT ROUND(AVG(spooler_duration_ms)) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND source ILIKE '%GatewayEngine%' AND spooler_duration_ms IS NOT NULL",
               "customQuery": true
             }
           ],
           "layout": { "x": 4, "y": 3, "w": 4, "h": 3 }
         },
         {
-          "id": "panel-avg-queue-wait",
+          "id": "panel-manager-errors",
           "type": "metric",
-          "title": "Avg Queue Wait ms (Last 1h)",
-          "description": "Average spooler/queue wait time per query",
+          "title": "GatewayManager Errors (1h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT ROUND(AVG(spooler_duration_ms)) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND spooler_duration_ms IS NOT NULL",
+              "query": "SELECT COUNT(*) AS value FROM \"powerbi\" WHERE _timestamp >= now() - interval '1 hour' AND source ILIKE '%GatewayManager%' AND (level = 'ERROR' OR level = 'CRITICAL')",
               "customQuery": true
             }
           ],
           "layout": { "x": 8, "y": 3, "w": 4, "h": 3 }
         },
         {
-          "id": "panel-error-trend",
+          "id": "panel-error-trend-by-source",
           "type": "line",
-          "title": "Error vs Success Trend (15-min buckets, Last 24h)",
-          "description": "Time series of errors and successful queries",
+          "title": "Error Trend by Source Path (15-min buckets, Last 24h)",
+          "description": "Errors split by GatewayEngine / GatewayManager / GatewayTelemetry",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT date_trunc('minute', _timestamp) - INTERVAL '1 minute' * (EXTRACT(MINUTE FROM _timestamp)::int % 15) AS x_axis_1, COUNT(CASE WHEN level IN ('ERROR','CRITICAL') THEN 1 END) AS errors, COUNT(CASE WHEN status = 'Success' THEN 1 END) AS successes FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' GROUP BY x_axis_1 ORDER BY x_axis_1 ASC",
+              "query": "SELECT date_trunc('minute', _timestamp) - INTERVAL '1 minute' * (EXTRACT(MINUTE FROM _timestamp)::int % 15) AS x_axis_1, source, COUNT(*) AS error_count FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND (level = 'ERROR' OR level = 'CRITICAL') GROUP BY x_axis_1, source ORDER BY x_axis_1 ASC",
               "customQuery": true
             }
           ],
           "layout": { "x": 0, "y": 6, "w": 12, "h": 5 }
         },
         {
-          "id": "panel-avg-duration-trend",
+          "id": "panel-duration-trend",
           "type": "line",
-          "title": "Query Duration Trend — Avg & P95 (Hourly, Last 48h)",
-          "description": "Latency over time to spot performance degradation",
+          "title": "Query Duration — Avg & P95 by Source (Hourly, 48h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT date_trunc('hour', _timestamp) AS x_axis_1, ROUND(AVG(duration_ms)) AS avg_ms, ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS p95_ms FROM \"powerbi\" WHERE _timestamp >= now() - interval '48 hours' AND duration_ms IS NOT NULL GROUP BY x_axis_1 ORDER BY x_axis_1 ASC",
+              "query": "SELECT date_trunc('hour', _timestamp) AS x_axis_1, source, ROUND(AVG(duration_ms)) AS avg_ms, ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS p95_ms FROM \"powerbi\" WHERE _timestamp >= now() - interval '48 hours' AND source ILIKE '%GatewayEngine%' AND duration_ms IS NOT NULL GROUP BY x_axis_1, source ORDER BY x_axis_1 ASC",
               "customQuery": true
             }
           ],
           "layout": { "x": 0, "y": 11, "w": 12, "h": 5 }
         },
         {
-          "id": "panel-top-errors",
-          "type": "table",
-          "title": "Top Error Codes (Last 24h)",
-          "description": "Most frequent error codes with occurrence counts",
+          "id": "panel-severity-by-source",
+          "type": "bar",
+          "title": "Log Severity by Source Path (Last 24h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT error_code, COUNT(*) AS occurrences, MAX(_timestamp) AS last_seen FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND (level = 'ERROR' OR level = 'CRITICAL') AND error_code IS NOT NULL GROUP BY error_code ORDER BY occurrences DESC LIMIT 10",
+              "query": "SELECT source AS x_axis_1, COUNT(CASE WHEN level IN ('ERROR','CRITICAL') THEN 1 END) AS errors, COUNT(CASE WHEN level IN ('WARN','WARNING') THEN 1 END) AS warnings, COUNT(CASE WHEN level = 'INFO' OR level = 'INFORMATION' THEN 1 END) AS info FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' GROUP BY source ORDER BY errors DESC",
               "customQuery": true
             }
           ],
           "layout": { "x": 0, "y": 16, "w": 6, "h": 5 }
         },
         {
-          "id": "panel-errors-by-datasource",
+          "id": "panel-node-comparison",
           "type": "bar",
-          "title": "Errors by Data Source (Last 24h)",
-          "description": "Which data sources have the most failures",
+          "title": "Gateway Node Errors by Source (Last 24h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT datasource_name AS x_axis_1, COUNT(*) AS error_count FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND (level = 'ERROR' OR level = 'CRITICAL') GROUP BY datasource_name ORDER BY error_count DESC LIMIT 10",
+              "query": "SELECT gateway_id AS x_axis_1, source, COUNT(CASE WHEN level IN ('ERROR','CRITICAL') THEN 1 END) AS errors FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' GROUP BY gateway_id, source ORDER BY errors DESC",
               "customQuery": true
             }
           ],
           "layout": { "x": 6, "y": 16, "w": 6, "h": 5 }
         },
         {
-          "id": "panel-datasource-health",
+          "id": "panel-success-failure-by-source",
           "type": "table",
-          "title": "Data Source Health Matrix (Last 24h)",
-          "description": "Full health breakdown per data source",
+          "title": "Success / Failure Rate by Source Path (Last 24h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT datasource_name, datasource_type, COUNT(*) AS total, COUNT(CASE WHEN status = 'Success' THEN 1 END) AS success, COUNT(CASE WHEN status = 'Failure' THEN 1 END) AS failures, ROUND(100.0 * COUNT(CASE WHEN status = 'Failure' THEN 1 END) / NULLIF(COUNT(*), 0), 1) AS failure_pct, ROUND(AVG(duration_ms)) AS avg_ms, ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS p95_ms FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' GROUP BY datasource_name, datasource_type ORDER BY failures DESC",
+              "query": "SELECT source, COUNT(*) AS total, COUNT(CASE WHEN status = 'Success' THEN 1 END) AS success, COUNT(CASE WHEN status = 'Failure' THEN 1 END) AS failures, ROUND(100.0 * COUNT(CASE WHEN status = 'Failure' THEN 1 END) / NULLIF(COUNT(*), 0), 1) AS failure_pct FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' GROUP BY source ORDER BY failures DESC",
               "customQuery": true
             }
           ],
-          "layout": { "x": 0, "y": 21, "w": 12, "h": 6 }
-        },
+          "layout": { "x": 0, "y": 21, "w": 12, "h": 4 }
+        }
+      ]
+    },
+    {
+      "name": "Query Lifecycle",
+      "panels": [
         {
-          "id": "panel-slow-queries",
-          "type": "table",
-          "title": "Slow Queries > 60s (Last 24h)",
-          "description": "Individual queries exceeding 60 second threshold",
-          "queryType": "sql",
-          "queries": [
-            {
-              "query": "SELECT _timestamp, gateway_id, datasource_name, user_name, dataset_id, duration_ms, spooler_duration_ms, mashup_duration_ms, status, activity_id FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND duration_ms > 60000 ORDER BY duration_ms DESC LIMIT 50",
-              "customQuery": true
-            }
-          ],
-          "layout": { "x": 0, "y": 27, "w": 12, "h": 6 }
-        },
-        {
-          "id": "panel-latency-breakdown",
+          "id": "panel-lifecycle-funnel",
           "type": "bar",
-          "title": "Latency Breakdown: Queue vs Mashup vs Backend (Last 24h)",
-          "description": "Per data source: where is time spent — queue, mashup engine, or backend?",
+          "title": "Query Stage Funnel — Received → Started → Completed (Last 6h)",
+          "description": "If Received >> Started, queries queue up. If Started >> Completed, queries are timing out.",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT datasource_name AS x_axis_1, ROUND(AVG(spooler_duration_ms)) AS queue_wait_ms, ROUND(AVG(mashup_duration_ms)) AS mashup_ms, ROUND(AVG(duration_ms - COALESCE(spooler_duration_ms,0) - COALESCE(mashup_duration_ms,0))) AS backend_ms FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND duration_ms IS NOT NULL GROUP BY datasource_name ORDER BY ROUND(AVG(duration_ms)) DESC LIMIT 10",
+              "query": "SELECT date_trunc('minute', _timestamp) - INTERVAL '1 minute' * (EXTRACT(MINUTE FROM _timestamp)::int % 5) AS x_axis_1, source, COUNT(CASE WHEN event_type = 'QueryReceived'  OR message ILIKE '%query received%'  THEN 1 END) AS received, COUNT(CASE WHEN event_type = 'QueryStarted'   OR message ILIKE '%query started%'   THEN 1 END) AS started, COUNT(CASE WHEN event_type = 'QueryCompleted' OR message ILIKE '%query completed%' THEN 1 END) AS completed, COUNT(CASE WHEN event_type = 'QueryFailed'    OR message ILIKE '%query failed%'    THEN 1 END) AS failed FROM \"powerbi\" WHERE _timestamp >= now() - interval '6 hours' AND source ILIKE '%GatewayEngine%' GROUP BY x_axis_1, source ORDER BY x_axis_1 ASC",
               "customQuery": true
             }
           ],
-          "layout": { "x": 0, "y": 33, "w": 12, "h": 5 }
+          "layout": { "x": 0, "y": 0, "w": 12, "h": 5 }
+        },
+        {
+          "id": "panel-lifecycle-events-hourly",
+          "type": "line",
+          "title": "Query Events by Stage — Hourly (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT date_trunc('hour', _timestamp) AS x_axis_1, source, event_type, COUNT(*) AS event_count FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' AND event_type IN ('QueryReceived','QueryStarted','QueryExecuting','QueryStreaming','QueryCompleted','QueryFailed') GROUP BY x_axis_1, source, event_type ORDER BY x_axis_1 ASC",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 5, "w": 12, "h": 5 }
+        },
+        {
+          "id": "panel-stage-duration",
+          "type": "bar",
+          "title": "Time per Stage by Data Source (Queue vs Mashup vs Backend)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT datasource_name AS x_axis_1, source, ROUND(AVG(spooler_duration_ms)) AS queue_wait_ms, ROUND(AVG(mashup_duration_ms)) AS mashup_ms, ROUND(AVG(duration_ms - COALESCE(spooler_duration_ms,0) - COALESCE(mashup_duration_ms,0))) AS backend_ms FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' AND duration_ms IS NOT NULL GROUP BY datasource_name, source ORDER BY ROUND(AVG(duration_ms)) DESC LIMIT 10",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 10, "w": 12, "h": 5 }
+        },
+        {
+          "id": "panel-currently-executing",
+          "type": "table",
+          "title": "Queries Currently Executing (Last 30 min)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT _timestamp, source, gateway_id, query_id, datasource_name, datasource_type, user_name, dataset_id, message, activity_id, ROUND((EXTRACT(EPOCH FROM now()) - EXTRACT(EPOCH FROM _timestamp)) / 60, 1) AS running_since_minutes FROM \"powerbi\" WHERE _timestamp >= now() - interval '30 minutes' AND source ILIKE '%GatewayEngine%' AND (event_type = 'QueryExecuting' OR message ILIKE '%executing query%') ORDER BY _timestamp ASC",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 15, "w": 12, "h": 5 }
+        },
+        {
+          "id": "panel-streaming-events",
+          "type": "table",
+          "title": "Streaming Events — Large Result Sets (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT _timestamp, source, gateway_id, query_id, datasource_name, dataset_id, user_name, duration_ms, message, activity_id FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' AND (event_type = 'QueryStreaming' OR message ILIKE '%streaming%' OR message ILIKE '%stream result%') AND duration_ms IS NOT NULL ORDER BY duration_ms DESC LIMIT 50",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 20, "w": 12, "h": 5 }
+        },
+        {
+          "id": "panel-failed-completions",
+          "type": "table",
+          "title": "Failed Query Completions (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT _timestamp, source, gateway_id, query_id, datasource_name, datasource_type, user_name, dataset_id, duration_ms, error_code, error_message, message, activity_id FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' AND (event_type = 'QueryFailed' OR (status = 'Failure' AND (message ILIKE '%query failed%' OR message ILIKE '%execution failed%'))) ORDER BY _timestamp DESC LIMIT 100",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 25, "w": 12, "h": 5 }
+        }
+      ]
+    },
+    {
+      "name": "Errors & Auth",
+      "panels": [
+        {
+          "id": "panel-top-errors-by-source",
+          "type": "table",
+          "title": "Top Error Codes by Source Path (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT source, error_code, COUNT(*) AS occurrences, MAX(_timestamp) AS last_seen FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND (level = 'ERROR' OR level = 'CRITICAL') AND error_code IS NOT NULL GROUP BY source, error_code ORDER BY occurrences DESC LIMIT 15",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 0, "w": 6, "h": 5 }
+        },
+        {
+          "id": "panel-errors-by-datasource",
+          "type": "bar",
+          "title": "Errors by Data Source — GatewayEngine (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT datasource_name AS x_axis_1, source, COUNT(*) AS error_count FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' AND (level = 'ERROR' OR level = 'CRITICAL') GROUP BY datasource_name, source ORDER BY error_count DESC LIMIT 10",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 6, "y": 0, "w": 6, "h": 5 }
         },
         {
           "id": "panel-auth-errors",
           "type": "table",
-          "title": "Authentication Errors (Last 24h)",
-          "description": "Credential, Kerberos, and OAuth failures",
+          "title": "Authentication Errors by Source (Last 24h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT _timestamp, gateway_id, datasource_name, user_name, error_code, message, activity_id FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND (message ILIKE '%credentials%' OR message ILIKE '%unauthorized%' OR message ILIKE '%login failed%' OR message ILIKE '%kerberos%' OR error_code ILIKE '%Unauthorized%' OR error_code = 'DMTS_DatasourceHasNoCredentialError') ORDER BY _timestamp DESC LIMIT 50",
+              "query": "SELECT _timestamp, source, gateway_id, datasource_name, user_name, error_code, message, activity_id FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND (message ILIKE '%credentials%' OR message ILIKE '%unauthorized%' OR message ILIKE '%login failed%' OR message ILIKE '%kerberos%' OR error_code ILIKE '%Unauthorized%' OR error_code = 'DMTS_DatasourceHasNoCredentialError') ORDER BY source, _timestamp DESC LIMIT 100",
               "customQuery": true
             }
           ],
-          "layout": { "x": 0, "y": 38, "w": 12, "h": 5 }
-        },
-        {
-          "id": "panel-concurrency-trend",
-          "type": "line",
-          "title": "Concurrent Queries Over Time (Last 24h)",
-          "description": "Gateway concurrency — sustained > 10 indicates scheduling issues",
-          "queryType": "sql",
-          "queries": [
-            {
-              "query": "SELECT date_trunc('minute', _timestamp) - INTERVAL '1 minute' * (EXTRACT(MINUTE FROM _timestamp)::int % 5) AS x_axis_1, gateway_id, MAX(concurrent_queries) AS peak_concurrent FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND concurrent_queries IS NOT NULL GROUP BY x_axis_1, gateway_id ORDER BY x_axis_1 ASC",
-              "customQuery": true
-            }
-          ],
-          "layout": { "x": 0, "y": 43, "w": 12, "h": 5 }
-        },
-        {
-          "id": "panel-log-severity",
-          "type": "pie",
-          "title": "Log Severity Distribution (Last 24h)",
-          "description": "Proportion of INFO / WARN / ERROR / CRITICAL events",
-          "queryType": "sql",
-          "queries": [
-            {
-              "query": "SELECT level AS x_axis_1, COUNT(*) AS log_count FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' GROUP BY level ORDER BY log_count DESC",
-              "customQuery": true
-            }
-          ],
-          "layout": { "x": 0, "y": 48, "w": 6, "h": 5 }
-        },
-        {
-          "id": "panel-gateway-node-comparison",
-          "type": "bar",
-          "title": "Gateway Node Comparison — Errors (Last 24h)",
-          "description": "Compare error counts across gateway cluster nodes",
-          "queryType": "sql",
-          "queries": [
-            {
-              "query": "SELECT gateway_id AS x_axis_1, COUNT(CASE WHEN level IN ('ERROR','CRITICAL') THEN 1 END) AS errors, COUNT(CASE WHEN level = 'WARN' OR level = 'WARNING' THEN 1 END) AS warnings FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' GROUP BY gateway_id ORDER BY errors DESC",
-              "customQuery": true
-            }
-          ],
-          "layout": { "x": 6, "y": 48, "w": 6, "h": 5 }
+          "layout": { "x": 0, "y": 5, "w": 12, "h": 5 }
         },
         {
           "id": "panel-recent-errors",
           "type": "table",
-          "title": "Recent Errors (Last 100)",
-          "description": "Raw error log lines for immediate investigation",
+          "title": "Recent Errors — All Sources (Last 6h)",
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT _timestamp, level, gateway_id, datasource_name, error_code, error_message, message, activity_id FROM \"powerbi\" WHERE _timestamp >= now() - interval '6 hours' AND (level = 'ERROR' OR level = 'CRITICAL') ORDER BY _timestamp DESC LIMIT 100",
+              "query": "SELECT _timestamp, source, level, gateway_id, datasource_name, error_code, error_message, message, activity_id FROM \"powerbi\" WHERE _timestamp >= now() - interval '6 hours' AND (level = 'ERROR' OR level = 'CRITICAL') ORDER BY _timestamp DESC LIMIT 100",
               "customQuery": true
             }
           ],
-          "layout": { "x": 0, "y": 53, "w": 12, "h": 6 }
+          "layout": { "x": 0, "y": 10, "w": 12, "h": 5 }
         }
-      ],
-      "name": "Default"
+      ]
+    },
+    {
+      "name": "Performance",
+      "panels": [
+        {
+          "id": "panel-datasource-health-matrix",
+          "type": "table",
+          "title": "Data Source Health Matrix — GatewayEngine (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT datasource_name, datasource_type, source, COUNT(*) AS total, COUNT(CASE WHEN status = 'Success' THEN 1 END) AS success, COUNT(CASE WHEN status = 'Failure' THEN 1 END) AS failures, ROUND(100.0 * COUNT(CASE WHEN status = 'Failure' THEN 1 END) / NULLIF(COUNT(*), 0), 1) AS failure_pct, ROUND(AVG(duration_ms)) AS avg_ms, ROUND(APPROX_PERCENTILE(duration_ms, 0.95)) AS p95_ms FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' GROUP BY datasource_name, datasource_type, source ORDER BY failures DESC",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 0, "w": 12, "h": 6 }
+        },
+        {
+          "id": "panel-slow-queries",
+          "type": "table",
+          "title": "Slow Queries > 60s — GatewayEngine (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT _timestamp, source, gateway_id, datasource_name, user_name, dataset_id, duration_ms, spooler_duration_ms, mashup_duration_ms, status, activity_id FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' AND duration_ms > 60000 ORDER BY duration_ms DESC LIMIT 50",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 6, "w": 12, "h": 5 }
+        },
+        {
+          "id": "panel-latency-breakdown",
+          "type": "bar",
+          "title": "Latency: Queue vs Mashup vs Backend by Data Source (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT datasource_name AS x_axis_1, source, ROUND(AVG(spooler_duration_ms)) AS queue_wait_ms, ROUND(AVG(mashup_duration_ms)) AS mashup_ms, ROUND(AVG(duration_ms - COALESCE(spooler_duration_ms,0) - COALESCE(mashup_duration_ms,0))) AS backend_ms FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' AND duration_ms IS NOT NULL GROUP BY datasource_name, source ORDER BY ROUND(AVG(duration_ms)) DESC LIMIT 10",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 11, "w": 12, "h": 5 }
+        },
+        {
+          "id": "panel-concurrency-trend",
+          "type": "line",
+          "title": "Concurrent Queries Over Time — GatewayEngine (Last 24h)",
+          "queryType": "sql",
+          "queries": [
+            {
+              "query": "SELECT date_trunc('minute', _timestamp) - INTERVAL '1 minute' * (EXTRACT(MINUTE FROM _timestamp)::int % 5) AS x_axis_1, source, gateway_id, MAX(concurrent_queries) AS peak_concurrent FROM \"powerbi\" WHERE _timestamp >= now() - interval '24 hours' AND source ILIKE '%GatewayEngine%' AND concurrent_queries IS NOT NULL GROUP BY x_axis_1, source, gateway_id ORDER BY x_axis_1 ASC",
+              "customQuery": true
+            }
+          ],
+          "layout": { "x": 0, "y": 16, "w": 12, "h": 5 }
+        }
+      ]
     }
   ]
 }
